@@ -48,10 +48,19 @@
                         <td style="max-width:200px" class="text-truncate" title="{{ r.reason }}">{{ r.reason or '—' }}
                         </td>
                         <td>
-                            {% if r.status == 'pending' %}
+                            {% if r.status == 'accepted' %}
+                            <span
+                                class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 px-2 py-1"><i
+                                    class="bi bi-check-circle-fill me-1"></i>Accepted</span>
+                            {% elif r.status == 'pending' %}
                             <span
                                 class="badge bg-warning bg-opacity-10 text-warning border border-warning border-opacity-25 px-2 py-1"><i
                                     class="bi bi-hourglass-split me-1"></i>Pending</span>
+                            {% if r.missing_issues %}
+                            <div class="small text-danger mt-1" title="{{ r.missing_issues | join(', ') }}">
+                                Missing: {{ r.missing_issues | join(', ') }}
+                            </div>
+                            {% endif %}
                             {% elif r.status == 'approved' %}
                             <span
                                 class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 px-2 py-1"><i
@@ -63,17 +72,25 @@
                             {% endif %}
                         </td>
                         <td class="text-end pe-4">
-                            {% if r.status == 'pending' %}
-                            <div class="d-flex justify-content-end gap-2">
+                            {% if r.status in ['pending', 'accepted'] %}
+                            <div class="d-flex justify-content-end gap-2 align-items-center">
                                 <form method="POST" action="{{ url_for('requests_approve', request_id=r.request_id) }}"
                                     class="m-0">
                                     <button type="submit" class="btn btn-sm btn-success shadow-sm"
-                                        title="Approve & Generate"><i class="bi bi-check-lg"></i> Approve</button>
+                                        title="Approve & Generate"
+                                        {% if not r.can_admin_approve %}disabled{% endif %}><i class="bi bi-check-lg"></i> Approve</button>
                                 </form>
                                 <button class="btn btn-sm btn-outline-danger shadow-sm" title="Reject"
                                     onclick="showReject('{{ r.request_id }}')"><i class="bi bi-x-lg"></i>
                                     Reject</button>
                             </div>
+                            {% if r.status == 'pending' and not r.can_admin_approve %}
+                            <div class="small text-danger mt-2">Cannot approve until all clearance items are complete.</div>
+                            {% elif r.status == 'accepted' %}
+                            <div class="small text-success mt-2">All department clearances are complete.</div>
+                            {% else %}
+                            <div class="small text-muted-custom mt-2">Ready for admin review.</div>
+                            {% endif %}
                             {% elif r.status == 'approved' and r.certificate_id %}
                             <a href="{{ url_for('certificates_download', cert_id=r.certificate_id) }}" target="_blank"
                                 class="btn btn-sm btn-primary shadow-sm"><i class="bi bi-file-earmark-pdf me-1"></i>View

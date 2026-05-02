@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Staff Users{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-4">
+    <div>
+        <h1 class="page-title">Staff Users</h1>
+        <p class="page-subtitle text-muted-custom">Manage departmental staff accounts and roles.</p>
+    </div>
+    <a href="{{ url_for('staff_users_add') }}" class="btn btn-primary shadow-sm"><i class="bi bi-person-plus-fill me-2"></i>Add Staff</a>
+</div>
+
+<div class="card card-soft">
+    <div class="card-body p-0">
+        {% if users %}
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="bg-light-soft">
+                    <tr>
+                        <th class="ps-4">Username</th>
+                        <th>Role</th>
+                        <th>Department</th>
+                        <th>Email</th>
+                        <th class="text-end pe-4">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for user in users %}
+                    <tr>
+                        <td class="ps-4 fw-bold text-dark">{{ user.username }}</td>
+                        <td>{{ user.role | capitalize }}</td>
+                        <td>{{ user.department_name or 'N/A' }}</td>
+                        <td>{{ user.email or '—' }}</td>
+                        <td class="text-end pe-4">
+                            <form method="POST" action="{{ url_for('staff_users_delete', user_id=user.id) }}" class="d-inline">
+                                <button type="submit" class="btn btn-sm btn-outline-danger shadow-sm">Delete</button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="card-body text-center py-5">
+            <i class="bi bi-people fw-light text-muted-custom mb-3" style="font-size: 4rem;"></i>
+            <h4 class="fw-bold text-dark">No staff accounts yet</h4>
+            <p class="text-muted-custom mb-4">Create department users so each team can update clearance independently.</p>
+            <a href="{{ url_for('staff_users_add') }}" class="btn btn-primary">Add Staff User</a>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

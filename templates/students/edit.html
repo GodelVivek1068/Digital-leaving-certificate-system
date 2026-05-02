@@ -321,14 +321,14 @@
         }
     }
 
-    function toggleGapYear() {
-        const isChecked = document.getElementById('gap_year_applicable').checked;
-        const gapYearsGroup = document.getElementById('gap_years_group');
-        const gapCertGroup = document.getElementById('gap_certificate_group');
-        const gapYears = document.getElementById('gap_years');
-        const gapCert = document.getElementById('gap_certificate');
-        const hasExistingCert = {{ 'true' if student.gap_certificate_path else 'false' }
-    };
+function toggleGapYear() {
+    const isChecked = document.getElementById('gap_year_applicable').checked;
+    const gapYearsGroup = document.getElementById('gap_years_group');
+    const gapCertGroup = document.getElementById('gap_certificate_group');
+    const gapYears = document.getElementById('gap_years');
+    const gapCert = document.getElementById('gap_certificate');
+
+    const hasExistingCert = {{ (student.gap_certificate_path is not none) | tojson }};
 
     if (isChecked) {
         gapYearsGroup.style.display = 'block';
@@ -344,7 +344,7 @@
         gapCert.value = '';
     }
     calculatePassingYear();
-    }
+}
 
     function toggleOtherDept() {
         const dept = document.getElementById('department').value;

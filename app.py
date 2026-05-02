@@ -41,6 +41,82 @@ os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
 def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
+# ── Clearance helpers ─────────────────────────────────────────────────────────
+def get_clearance_status(student):
+    status = {
+        "Accounts": bool(student.get("fees_paid")),
+        "Mess": bool(student.get("mess_paid")),
+        "Library": bool(student.get("library_clear")),
+        "Faculty": bool(student.get("faculty_approved")),
+    }
+    if bool(student.get("is_hosteller")):
+        status["Hostel"] = bool(student.get("hostel_clear"))
+    return status
+
+
+def is_eligible(student):
+    return (
+        bool(student.get("fees_paid")) and
+        bool(student.get("mess_paid")) and
+        bool(student.get("library_clear")) and
+        bool(student.get("faculty_approved")) and
+        (not bool(student.get("is_hosteller")) or bool(student.get("hostel_clear")))
+    )
+
+
+def get_pending_clearance_reasons(student):
+    missing = []
+    if not bool(student.get("fees_paid")):
+        missing.append("Accounts")
+    if not bool(student.get("mess_paid")):
+        missing.append("Mess")
+    if not bool(student.get("library_clear")):
+        missing.append("Library")
+    if not bool(student.get("faculty_approved")):
+        missing.append("Faculty")
+    if bool(student.get("is_hosteller")) and not bool(student.get("hostel_clear")):
+        missing.append("Hostel")
+    return missing
+
+
+def sync_lc_request_acceptance(student_id):
+    student = database.query(
+        "SELECT * FROM students WHERE student_id = %s AND is_deleted = %s",
+        (student_id, False), fetchone=True,
+    )
+    if not student or not is_eligible(student):
+        return 0
+
+    pending_requests = database.query(
+        "SELECT * FROM lc_requests WHERE student_id = %s AND status = %s",
+        (student_id, "pending"), fetchall=True,
+    )
+    accepted_count = 0
+    for req in pending_requests or []:
+        database.query(
+            "UPDATE lc_requests SET status = %s, admin_note = %s WHERE request_id = %s",
+            ("accepted", None, req["request_id"]),
+            commit=True,
+        )
+        accepted_count += 1
+    return accepted_count
+
+
+def get_clearance_progress(student):
+    status = get_clearance_status(student)
+    total = len(status)
+    completed = sum(1 for ok in status.values() if ok)
+    return completed, total
+
+
+def record_audit(user_type, user_id, action, student_id=None, request_id=None, note=None):
+    database.query(
+        "INSERT INTO audit_logs (user_type, user_id, action, student_id, request_id, note)"
+        " VALUES (%s,%s,%s,%s,%s,%s)",
+        (user_type, user_id, action, student_id, request_id, note),
+        commit=True,
+    )
+
 # ── Mail setup ────────────────────────────────────────────────────────────────
 app.config.update(
     MAIL_SERVER         = config.MAIL_SERVER,
@@ -75,29 +151,259 @@ def login_required(f):
     return decorated
 
 
+def staff_login_required(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if "staff_id" not in session:
+            flash("Please log in to your staff account.", "warning")
+            return redirect(url_for("staff_login"))
+        return f(*args, **kwargs)
+    return decorated
+
+
 def student_login_required(f):
     @wraps(f)
     def decorated(*args, **kwargs):
-        if "student_user_id" not in session:
+        if "student_user_id" not in session and "student_registration_id" not in session:
             flash("Please log in to your student account.", "warning")
             return redirect(url_for("student_login"))
         return f(*args, **kwargs)
     return decorated
 
 
+def role_required(required_role):
+    def decorator(f):
+        @wraps(f)
+        def decorated(*args, **kwargs):
+            if session.get("role") != required_role:
+                flash("Unauthorized access.", "danger")
+                return redirect(url_for("login"))
+            return f(*args, **kwargs)
+        return decorated
+    return decorator
+
+
+STAFF_ROLES = ("accounts", "mess", "library", "faculty", "hostel")
+
+
+def get_dashboard_redirect(role):
+    if role == "admin":
+        return url_for("dashboard")
+    if role == "student":
+        return url_for("student_dashboard")
+    if role in STAFF_ROLES:
+        return url_for("role_dashboard", role=role)
+    return url_for("login")
+
+
+# ── STAFF AUTH
+@app.route("/staff/login", methods=["GET", "POST"])
+def staff_login():
+    if "staff_id" in session:
+        return redirect(url_for("staff_dashboard"))
+    if request.method == "POST":
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        user = database.query(
+            "SELECT * FROM users WHERE username = %s AND role IN ('accounts','mess','library','faculty','hostel')",
+            (username,), fetchone=True,
+        )
+        if user and check_password_hash(user["password_hash"], password):
+            session["staff_id"] = user["id"]
+            session["staff_username"] = user["username"]
+            session["staff_role"] = user["role"]
+            session["role"] = user["role"]
+            flash(f"Welcome, {user['username']}!", "success")
+            return redirect(get_dashboard_redirect(user["role"]))
+        flash("Invalid staff username or password.", "danger")
+    return render_template("staff/login.html")
+
+
+@app.route("/staff/logout")
+def staff_logout():
+    session.clear()
+    flash("You have been logged out.", "info")
+    return redirect(url_for("login"))
+
+
+@app.route("/staff/dashboard")
+@staff_login_required
+def staff_dashboard():
+    staff = database.query("SELECT * FROM users WHERE id = %s", (session["staff_id"],), fetchone=True)
+    if not staff:
+        session.clear()
+        return redirect(url_for("staff_login"))
+
+    role = staff["role"]
+    field_map = {
+        "accounts": ("fees_paid", "Fees Cleared"),
+        "mess": ("mess_paid", "Mess Dues Cleared"),
+        "library": ("library_clear", "Library Clearance"),
+        "faculty": ("faculty_approved", "Faculty Clearance"),
+        "hostel": ("hostel_clear", "Hostel Clearance"),
+    }
+    field_name, label = field_map.get(role, ("fees_paid", "Clearance"))
+    query = "SELECT * FROM students WHERE is_deleted = %s"
+    params = [False]
+    if role == "hostel":
+        query += " AND is_hosteller = %s AND hostel_clear = %s"
+        params.extend((True, False))
+    else:
+        query += f" AND {field_name} = %s"
+        params.append(False)
+    query += " ORDER BY student_id DESC"
+    students = database.query(query, tuple(params), fetchall=True)
+    # Compute quick metrics for the staff dashboard
+    total_shown = len(students or [])
+    pending_count = sum(1 for s in (students or []) if not database._normalize_boolean(s.get(field_name)))
+    cleared_count = total_shown - pending_count
+
+    return render_template("staff/dashboard.html", staff=staff, students=students or [],
+                           field_name=field_name, label=label, role=role,
+                           total_shown=total_shown, pending_count=pending_count, cleared_count=cleared_count,
+                           )
+
+
+@app.route("/accounts")
+@staff_login_required
+def accounts_dashboard():
+    if session.get("role") != "accounts":
+        abort(403)
+    return staff_dashboard()
+
+
+@app.route("/mess")
+@staff_login_required
+def mess_dashboard():
+    if session.get("role") != "mess":
+        abort(403)
+    return staff_dashboard()
+
+
+@app.route("/library")
+@staff_login_required
+def library_dashboard():
+    if session.get("role") != "library":
+        abort(403)
+    return staff_dashboard()
+
+
+@app.route("/faculty")
+@staff_login_required
+def faculty_dashboard():
+    if session.get("role") != "faculty":
+        abort(403)
+    return staff_dashboard()
+
+
+@app.route("/hostel")
+@staff_login_required
+def hostel_dashboard():
+    if session.get("role") != "hostel":
+        abort(403)
+    return staff_dashboard()
+
+
+@app.route("/<role>")
+@staff_login_required
+def role_dashboard(role):
+    if role not in STAFF_ROLES or session.get("role") != role:
+        abort(403)
+    return staff_dashboard()
+
+
+@app.route("/<role>/approve/<int:student_id>", methods=["POST"])
+@staff_login_required
+def role_approve(role, student_id):
+    if role not in STAFF_ROLES or session.get("role") != role:
+        abort(403)
+    return staff_update_clearance(student_id)
+
+
+@app.route("/staff/student/<int:student_id>/update-clearance", methods=["POST"])
+@staff_login_required
+def staff_update_clearance(student_id):
+    staff = database.query("SELECT * FROM users WHERE id = %s", (session["staff_id"],), fetchone=True)
+    if not staff:
+        abort(403)
+
+    role = staff["role"]
+    field_map = {
+        "accounts": ("fees_paid", "Accounts clearance marked", "Accounts"),
+        "mess": ("mess_paid", "Mess dues cleared", "Mess"),
+        "library": ("library_clear", "Library clearance marked", "Library"),
+        "faculty": ("faculty_approved", "Faculty clearance marked", "Faculty"),
+        "hostel": ("hostel_clear", "Hostel clearance marked", "Hostel"),
+    }
+    if role not in field_map:
+        abort(403)
+
+    field_name, success_text, label = field_map[role]
+    database.query(
+        f"UPDATE students SET {field_name} = %s WHERE student_id = %s",
+        (True, student_id), commit=True,
+    )
+
+    student = database.query("SELECT * FROM students WHERE student_id = %s", (student_id,), fetchone=True)
+    if student:
+        accepted_requests = sync_lc_request_acceptance(student_id)
+        record_audit(
+            user_type="staff",
+            user_id=staff["id"],
+            action=f"Updated {field_name} for student",
+            student_id=student_id,
+            note=f"{role} clearance confirmed",
+        )
+        if student.get("email"):
+            send_email(
+                to=student["email"],
+                subject="Clearance Updated",
+                body_html=f"<p>Dear <strong>{student['name']}</strong>,</p>"
+                          f"<p>Your {label.lower()} has been updated by the {role.capitalize()} team.</p>"
+                          f"<p>Current clearance status is now: <strong>checked</strong>.</p>"
+                          f"<p>Thank you.</p>",
+            )
+        if accepted_requests:
+            flash(f"{accepted_requests} pending LC request(s) are now accepted and ready for admin approval.", "info")
+
+    flash(success_text + ".", "success")
+    return redirect(url_for("staff_dashboard"))
+
+
 # ── DB + Admin seed ────────────────────────────────────────────────────────────
 def init_app():
     database.init_db()
     existing = database.query(
-        "SELECT id FROM admin_users WHERE username = %s",
-        (config.ADMIN_USERNAME,), fetchone=True,
+        "SELECT id FROM users WHERE username = %s AND role = %s",
+        (config.ADMIN_USERNAME, "admin"), fetchone=True,
     )
     if not existing:
         database.query(
-            "INSERT INTO admin_users (username, password_hash) VALUES (%s, %s)",
-            (config.ADMIN_USERNAME, generate_password_hash(config.ADMIN_PASSWORD)),
+            "INSERT INTO users (username, password_hash, role, department_name) VALUES (%s, %s, %s, %s)",
+            (config.ADMIN_USERNAME, generate_password_hash(config.ADMIN_PASSWORD), "admin", "Administration"),
             commit=True,
         )
+
+    sample_users = [
+        ("accounts1", "accounts", "accounts@college.edu", "accounts123"),
+        ("mess1", "mess", "mess@college.edu", "mess123"),
+        ("library1", "library", "library@college.edu", "library123"),
+        ("faculty1", "faculty", "faculty@college.edu", "faculty123"),
+        ("hostel1", "hostel", "hostel@college.edu", "hostel123"),
+    ]
+    for username, role, email, password in sample_users:
+        existing_user = database.query(
+            "SELECT * FROM users WHERE username = %s",
+            (username,),
+            fetchone=True,
+        )
+
+        if not existing_user:
+            database.query(
+                "INSERT INTO users (username, password_hash, email, role, department_name) VALUES (%s, %s, %s, %s, %s)",
+                (username, generate_password_hash(password), email, role, role.capitalize()),
+                commit=True,
+            )
 
 
 # Initialize the database immediately so it works with Gunicorn
@@ -108,12 +414,13 @@ init_app()
 # ═══════════════════════════════════════════════════════════════════════════════
 @app.route("/")
 def index():
-    # Default landing: student login
     if "student_user_id" in session:
         return redirect(url_for("student_dashboard"))
-    if "admin_id" in session:
+    if session.get("role") in ("accounts", "mess", "library", "faculty", "hostel"):
+        return redirect(get_dashboard_redirect(session.get("role")))
+    if session.get("role") == "admin":
         return redirect(url_for("dashboard"))
-    return redirect(url_for("student_login"))
+    return redirect(url_for("login"))
 
 @app.route("/test")
 def test():
@@ -122,22 +429,32 @@ def test():
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
-    if "admin_id" in session:
+    if session.get("role") in ("accounts", "mess", "library", "faculty", "hostel"):
+        return redirect(get_dashboard_redirect(session.get("role")))
+    if session.get("role") == "admin":
         return redirect(url_for("dashboard"))
     if request.method == "POST":
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
+        role = request.form.get("role", "").strip()
         user = database.query(
-            "SELECT * FROM admin_users WHERE username = %s",
-            (username,), fetchone=True,
+            "SELECT * FROM users WHERE username = %s AND role = %s",
+            (username, role), fetchone=True,
         )
         if user and check_password_hash(user["password_hash"], password):
-            session["admin_id"]       = user["id"]
-            session["admin_username"] = user["username"]
-            session["role"]           = "admin"
+            session["user_id"] = user["id"]
+            session["role"]    = user["role"]
+            session["username"] = user["username"]
+            if user["role"] == "admin":
+                session["admin_id"] = user["id"]
+                session["admin_username"] = user["username"]
+            else:
+                session["staff_id"] = user["id"]
+                session["staff_username"] = user["username"]
+                session["staff_role"] = user["role"]
             flash(f"Welcome back, {user['username']}!", "success")
-            return redirect(url_for("dashboard"))
-        flash("Invalid username or password.", "danger")
+            return redirect(get_dashboard_redirect(user["role"]))
+        flash("Invalid username, password, or role.", "danger")
     return render_template("login.html")
 
 
@@ -145,7 +462,7 @@ def login():
 def logout():
     session.clear()
     flash("You have been logged out.", "info")
-    return redirect(url_for("student_login"))
+    return redirect(url_for("login"))
 
 @app.route("/forgot-password", methods=["GET", "POST"])
 def forgot_password():
@@ -172,14 +489,22 @@ def forgot_password():
                 return redirect(url_for('student_login'))
             else:
                 flash("Student username not found.", "danger")
-        elif role == "admin":
-            user = database.query("SELECT id FROM admin_users WHERE username = %s", (username,), fetchone=True)
+        else:
+            user = database.query("SELECT id, email FROM users WHERE username = %s AND role = %s", (username, role), fetchone=True)
             if user:
-                database.query("UPDATE admin_users SET password_hash = %s WHERE id = %s", (hashed, user["id"]), commit=True)
-                flash(f"Admin password reset! Your temporary password is: {new_pwd}", "success")
+                database.query("UPDATE users SET password_hash = %s WHERE id = %s", (hashed, user["id"]), commit=True)
+                if user.get("email"):
+                    send_email(
+                        to=user["email"],
+                        subject="DLCS - Password Reset",
+                        body_html=f"<p>Hello,</p><p>Your password has been reset. Your new temporary password is: <strong>{new_pwd}</strong></p><p>Please log in.</p>"
+                    )
+                    flash("Password reset! Check your email for the new password.", "success")
+                else:
+                    flash(f"Password reset! Your temporary password is: {new_pwd} (No email on file)", "success")
                 return redirect(url_for('login'))
             else:
-                flash("Admin username not found.", "danger")
+                flash(f"{role.capitalize()} username not found.", "danger")
     return render_template("forgot_password.html")
 
 
@@ -195,9 +520,29 @@ def dashboard():
     total_certs = database.query(
         "SELECT COUNT(*) AS cnt FROM certificates", (), fetchone=True
     )
+    total_requests = database.query(
+        "SELECT COUNT(*) AS cnt FROM lc_requests", (), fetchone=True
+    )
+    approved_requests = database.query(
+        "SELECT COUNT(*) AS cnt FROM lc_requests WHERE status = %s", ("approved",), fetchone=True
+    )
+    rejected_requests = database.query(
+        "SELECT COUNT(*) AS cnt FROM lc_requests WHERE status = %s", ("rejected",), fetchone=True
+    )
     pending_requests = database.query(
         "SELECT COUNT(*) AS cnt FROM lc_requests WHERE status = %s", ("pending",), fetchone=True
     )
+    pending_dues = database.query(
+        "SELECT COUNT(*) AS cnt FROM students WHERE is_deleted = %s AND (fees_paid = %s OR mess_paid = %s OR library_clear = %s OR faculty_approved = %s OR (is_hosteller = %s AND hostel_clear = %s))",
+        (False, False, False, False, False, True, False), fetchone=True,
+    )
+    dep_pending = {
+        "Accounts": database.query("SELECT COUNT(*) AS cnt FROM students WHERE is_deleted=%s AND fees_paid=%s", (False, False), fetchone=True)["cnt"],
+        "Mess": database.query("SELECT COUNT(*) AS cnt FROM students WHERE is_deleted=%s AND mess_paid=%s", (False, False), fetchone=True)["cnt"],
+        "Library": database.query("SELECT COUNT(*) AS cnt FROM students WHERE is_deleted=%s AND library_clear=%s", (False, False), fetchone=True)["cnt"],
+        "Faculty": database.query("SELECT COUNT(*) AS cnt FROM students WHERE is_deleted=%s AND faculty_approved=%s", (False, False), fetchone=True)["cnt"],
+        "Hostel": database.query("SELECT COUNT(*) AS cnt FROM students WHERE is_deleted=%s AND is_hosteller=%s AND hostel_clear=%s", (False, True, False), fetchone=True)["cnt"],
+    }
     recent_certs = database.query(
         """SELECT c.certificate_number, c.issue_date, s.name, s.course, s.department
            FROM certificates c JOIN students s ON c.student_id = s.student_id
@@ -208,7 +553,12 @@ def dashboard():
         "dashboard.html",
         total_students   = total_students["cnt"]    if total_students    else 0,
         total_certs      = total_certs["cnt"]       if total_certs       else 0,
+        total_requests   = total_requests["cnt"]    if total_requests   else 0,
+        approved_requests= approved_requests["cnt"] if approved_requests else 0,
+        rejected_requests= rejected_requests["cnt"] if rejected_requests else 0,
         pending_requests = pending_requests["cnt"]  if pending_requests  else 0,
+        pending_dues     = pending_dues["cnt"]      if pending_dues     else 0,
+        dep_pending      = dep_pending,
         recent_certs     = recent_certs or [],
     )
 
@@ -306,6 +656,21 @@ def students_add():
                 ),
                 commit=True,
             )
+            
+            # Get the student_id of the newly added student
+            student = database.query(
+                "SELECT student_id FROM students WHERE name=%s ORDER BY student_id DESC LIMIT 1",
+                (f["name"].strip(),), fetchone=True
+            )
+            
+            if student:
+                # Create a pending LC request for this student
+                database.query(
+                    "INSERT INTO lc_requests (student_id, status, reason) VALUES (%s, %s, %s)",
+                    (student["student_id"], "pending", "Added by admin"),
+                    commit=True
+                )
+            
             flash("Student added successfully!", "success")
             return redirect(url_for("students_list"))
         except Exception as e:
@@ -399,6 +764,48 @@ def students_edit(student_id):
     return render_template("students/edit.html", student=student)
 
 
+@app.route("/staff/users")
+@login_required
+def staff_users_list():
+    users = database.query("SELECT * FROM users WHERE role IN ('accounts','mess','library','faculty','hostel') ORDER BY created_at DESC", fetchall=True)
+    return render_template("staff/list.html", users=users or [])
+
+
+@app.route("/staff/users/add", methods=["GET", "POST"])
+@login_required
+def staff_users_add():
+    if request.method == "POST":
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        role = request.form.get("role", "accounts")
+        email = request.form.get("email", "").strip() or None
+        department_name = request.form.get("department_name", "").strip() or None
+
+        if not username or not password or not role:
+            flash("Username, password, and role are required.", "danger")
+            return render_template("staff/add.html")
+
+        hashed = generate_password_hash(password)
+        try:
+            database.query(
+                "INSERT INTO users (username, password_hash, email, role, department_name) VALUES (%s,%s,%s,%s,%s)",
+                (username, hashed, email, role, department_name), commit=True,
+            )
+            flash("Staff user created successfully!", "success")
+            return redirect(url_for("staff_users_list"))
+        except Exception as e:
+            flash(f"Unable to create staff user: {e}", "danger")
+    return render_template("staff/add.html")
+
+
+@app.route("/staff/users/<int:user_id>/delete", methods=["POST"])
+@login_required
+def staff_users_delete(user_id):
+    database.query("DELETE FROM users WHERE id = %s", (user_id,), commit=True)
+    flash("Staff user removed.", "info")
+    return redirect(url_for("staff_users_list"))
+
+
 @app.route("/students/<int:student_id>/delete", methods=["POST"])
 @login_required
 def students_delete(student_id):
@@ -457,42 +864,24 @@ def _do_generate(student_id, generated_by, request_id=None):
     if not student:
         return None, None
 
-    conn, db_type = database.get_connection()
-    try:
-        cert_number = database.next_cert_number(conn, db_type)
-        today       = date.today().isoformat()
-        cur = conn.cursor()
-        if db_type == "postgres":
-            cur.execute(
-                """INSERT INTO certificates (student_id, certificate_number, issue_date, generated_by)
-                   VALUES (%s,%s,%s,%s) RETURNING certificate_id""",
-                (student_id, cert_number, today, generated_by),
-            )
-            cert_id = cur.fetchone()[0]
-        else:
-            cur.execute(
-                """INSERT INTO certificates (student_id, certificate_number, issue_date, generated_by)
-                   VALUES (?,?,?,?)""",
-                (student_id, cert_number, today, generated_by),
-            )
-            cert_id = cur.lastrowid
+    today = date.today().isoformat()
+    cert_number = database.next_cert_number(None, None)
+    cert = database.query(
+        """INSERT INTO certificates (student_id, certificate_number, issue_date, generated_by)
+           VALUES (%s,%s,%s,%s)""",
+        (student_id, cert_number, today, generated_by),
+        fetchone=True,
+        commit=True,
+    )
+    cert_id = cert["certificate_id"] if cert else None
 
-        # If tied to a request, mark it approved
-        if request_id:
-            if db_type == "postgres":
-                cur.execute(
-                    "UPDATE lc_requests SET status='approved', certificate_id=%s WHERE request_id=%s",
-                    (cert_id, request_id),
-                )
-            else:
-                cur.execute(
-                    "UPDATE lc_requests SET status='approved', certificate_id=? WHERE request_id=?",
-                    (cert_id, request_id),
-                )
-
-        conn.commit()
-    finally:
-        conn.close()
+    # If tied to a request, mark it approved.
+    if request_id:
+        database.query(
+            "UPDATE lc_requests SET status='approved', certificate_id=%s WHERE request_id=%s",
+            (cert_id, request_id),
+            commit=True,
+        )
 
     # Email notification
     student_email = student.get("email")
@@ -593,6 +982,21 @@ def requests_list():
            ORDER BY r.created_at DESC""",
         fetchall=True,
     )
+    if reqs:
+        for req in reqs:
+            student = database.query(
+                "SELECT * FROM students WHERE student_id = %s", (req["student_id"],), fetchone=True
+            )
+            req["missing_issues"] = get_pending_clearance_reasons(student) if student else []
+            if req["status"] == "pending" and student and not req["missing_issues"]:
+                database.query(
+                    "UPDATE lc_requests SET status = %s, admin_note = %s WHERE request_id = %s",
+                    ("accepted", None, req["request_id"]),
+                    commit=True,
+                )
+                req["status"] = "accepted"
+                req["missing_issues"] = []
+            req["can_admin_approve"] = req["status"] in ("pending", "accepted") and not req["missing_issues"]
     return render_template("requests/list.html", reqs=reqs or [])
 
 
@@ -602,8 +1006,38 @@ def requests_approve(request_id):
     req = database.query(
         "SELECT * FROM lc_requests WHERE request_id = %s", (request_id,), fetchone=True
     )
-    if not req or req["status"] != "pending":
+    if not req or req["status"] not in ("pending", "accepted"):
         flash("Request not found or already processed.", "warning")
+        return redirect(url_for("requests_list"))
+
+    student = database.query(
+        "SELECT * FROM students WHERE student_id = %s", (req["student_id"],), fetchone=True
+    )
+    if not student:
+        flash("Student record not found.", "danger")
+        return redirect(url_for("requests_list"))
+
+    if not is_eligible(student):
+        missing = get_pending_clearance_reasons(student)
+        note = "Pending clearance: " + ", ".join(missing)
+        flash(f"Request cannot be approved — {note}", "warning")
+        if student.get("email"):
+            send_email(
+                to=student["email"],
+                subject="LC Request Pending Clearance",
+                body_html=f"<p>Dear <strong>{student['name']}</strong>,</p>"
+                          f"<p>Your LC request is still pending because the following clearance items are incomplete:</p>"
+                          f"<ul>{''.join(f'<li>{item}</li>' for item in missing)}</ul>"
+                          f"<p>Please ask the respective department to update your clearance status.</p>",
+            )
+        record_audit(
+            user_type="admin",
+            user_id=session.get("admin_id"),
+            action="Attempted approval blocked",
+            student_id=student["student_id"],
+            request_id=request_id,
+            note=note,
+        )
         return redirect(url_for("requests_list"))
 
     cert_id, cert_number = _do_generate(
@@ -611,6 +1045,14 @@ def requests_approve(request_id):
     )
     if cert_id:
         flash(f"Request approved — Certificate {cert_number} generated!", "success")
+        record_audit(
+            user_type="admin",
+            user_id=session.get("admin_id"),
+            action="Approved LC request",
+            student_id=student["student_id"],
+            request_id=request_id,
+            note=f"Certificate {cert_number} created",
+        )
     return redirect(url_for("requests_list"))
 
 
@@ -618,10 +1060,31 @@ def requests_approve(request_id):
 @login_required
 def requests_reject(request_id):
     note = request.form.get("admin_note", "").strip()
+    req = database.query("SELECT * FROM lc_requests WHERE request_id = %s", (request_id,), fetchone=True)
+    if not req:
+        flash("Request not found.", "warning")
+        return redirect(url_for("requests_list"))
     database.query(
         "UPDATE lc_requests SET status='rejected', admin_note=%s WHERE request_id=%s",
         (note or "Rejected by admin.", request_id),
         commit=True,
+    )
+    student = database.query("SELECT * FROM students WHERE student_id = %s", (req["student_id"],), fetchone=True)
+    if student and student.get("email"):
+        send_email(
+            to=student["email"],
+            subject="Your LC Request Has Been Rejected",
+            body_html=f"<p>Dear <strong>{student['name']}</strong>,</p>"
+                      f"<p>Your leaving certificate request was rejected by the admin team.</p>"
+                      f"<p><strong>Reason:</strong> {note or 'No reason provided'}</p>",
+        )
+    record_audit(
+        user_type="admin",
+        user_id=session.get("admin_id"),
+        action="Rejected LC request",
+        student_id=student["student_id"] if student else None,
+        request_id=request_id,
+        note=note or "Rejected by admin.",
     )
     flash("Request rejected.", "info")
     return redirect(url_for("requests_list"))
@@ -646,6 +1109,15 @@ def student_login():
             session["role"]            = "student"
             flash("Welcome to your LC Portal!", "success")
             return redirect(url_for("student_dashboard"))
+        reg = database.query(
+            "SELECT * FROM student_registrations WHERE username = %s", (username,), fetchone=True
+        )
+        if reg and check_password_hash(reg["password_hash"], password):
+            session["student_registration_id"] = reg["reg_id"]
+            session["student_username"] = reg["username"]
+            session["role"] = "student"
+            flash("Your registration is pending admin approval. You can log in to check the status.", "warning")
+            return redirect(url_for("student_dashboard"))
         flash("Invalid username or password.", "danger")
     return render_template("student/login.html")
 
@@ -653,44 +1125,100 @@ def student_login():
 @app.route("/student/dashboard")
 @student_login_required
 def student_dashboard():
-    student_id = session["student_id"]
-    student    = database.query(
-        "SELECT * FROM students WHERE student_id = %s", (student_id,), fetchone=True
+    student_id = session.get("student_id")
+    student = None
+    requests = []
+    clearance_status = {}
+    completed, total = 0, 0
+    missing = []
+
+    if student_id:
+        student = database.query(
+            "SELECT * FROM students WHERE student_id = %s", (student_id,), fetchone=True
+        )
+        requests = database.query(
+            """SELECT r.*, c.certificate_number FROM lc_requests r
+               LEFT JOIN certificates c ON r.certificate_id = c.certificate_id
+               WHERE r.student_id = %s ORDER BY r.created_at DESC""",
+            (student_id,), fetchall=True,
+        )
+        clearance_status = get_clearance_status(student) if student else {}
+        completed, total = get_clearance_progress(student) if student else (0, 0)
+        missing = get_pending_clearance_reasons(student) if student else []
+    else:
+        reg_id = session.get("student_registration_id")
+        if reg_id:
+            reg = database.query(
+                "SELECT * FROM student_registrations WHERE reg_id = %s", (reg_id,), fetchone=True
+            )
+            if reg:
+                student = reg
+                clearance_status = {}
+                missing = []
+    return render_template(
+        "student/dashboard.html",
+        student=student,
+        requests=requests or [],
+        clearance_status=clearance_status,
+        clearance_completed=completed,
+        clearance_total=total,
+        missing_items=missing,
+        eligible=is_eligible(student) if student else False,
+        portal_approved=bool(student_id),
     )
-    requests   = database.query(
-        """SELECT r.*, c.certificate_number FROM lc_requests r
-           LEFT JOIN certificates c ON r.certificate_id = c.certificate_id
-           WHERE r.student_id = %s ORDER BY r.created_at DESC""",
-        (student_id,), fetchall=True,
-    )
-    return render_template("student/dashboard.html", student=student, requests=requests or [])
 
 
 @app.route("/student/request-lc", methods=["POST"])
 @student_login_required
 def student_request_lc():
+    if "student_id" not in session:
+        flash("Your portal is pending approval. You can submit LC requests after activation.", "warning")
+        return redirect(url_for("student_dashboard"))
     student_id = session["student_id"]
-    # Block if a pending request already exists
-    existing = database.query(
-        "SELECT request_id FROM lc_requests WHERE student_id=%s AND status='pending'",
-        (student_id,), fetchone=True,
+    student = database.query("SELECT * FROM students WHERE student_id = %s", (student_id,), fetchone=True)
+    # Block if an active request already exists
+    existing_requests = database.query(
+        "SELECT * FROM lc_requests WHERE student_id = %s",
+        (student_id,), fetchall=True,
     )
-    if existing:
+    if any(req.get("status") in ("pending", "accepted") for req in (existing_requests or [])):
         flash("You already have a pending LC request. Please wait for admin approval.", "warning")
         return redirect(url_for("student_dashboard"))
 
     reason = request.form.get("reason", "").strip()
+    status = "accepted" if student and is_eligible(student) else "pending"
     database.query(
-        "INSERT INTO lc_requests (student_id, reason) VALUES (%s, %s)",
-        (student_id, reason or "Student request"), commit=True,
+        "INSERT INTO lc_requests (student_id, status, reason) VALUES (%s, %s, %s)",
+        (student_id, status, reason or "Student request"), commit=True,
     )
-    flash("LC request submitted! You will be notified once it's approved.", "success")
+    if student and student.get("email"):
+        send_email(
+            to=student["email"],
+            subject="LC Request Received",
+            body_html=f"<p>Dear <strong>{student['name']}</strong>,</p>"
+                      f"<p>Your request for a leaving certificate has been received. "
+                      f"The college will verify your clearance status and contact you when the certificate is ready.</p>"
+                      f"<p>Current status: <strong>{'Eligible' if student and is_eligible(student) else 'Pending clearance'}</strong></p>",
+        )
+    record_audit(
+        user_type="student",
+        user_id=session.get("student_user_id"),
+        action="Submitted LC request",
+        student_id=student_id,
+        note=reason or "Student request",
+    )
+    if status == "accepted":
+        flash("LC request submitted and marked as accepted. It is ready for admin approval.", "success")
+    else:
+        flash("LC request submitted! You will be notified once it's approved.", "success")
     return redirect(url_for("student_dashboard"))
 
 
 @app.route("/student/download/<int:cert_id>")
 @student_login_required
 def student_download_cert(cert_id):
+    if "student_id" not in session:
+        abort(403)
     cert = database.query(
         "SELECT * FROM certificates WHERE certificate_id = %s", (cert_id,), fetchone=True
     )
@@ -807,10 +1335,22 @@ def student_register():
 @app.route("/registrations")
 @login_required
 def registrations_list():
-    regs = database.query(
+    # Get self-registered pending students
+    self_regs = database.query(
         "SELECT * FROM student_registrations ORDER BY created_at DESC",
         fetchall=True,
-    )
+    ) or []
+    
+    # Get admin-added students
+    admin_students = database.query(
+        "SELECT student_id as reg_id, name, father_name, dob, email, course, department, created_at, 'admin_added' as source FROM students WHERE is_deleted = %s ORDER BY created_at DESC",
+        (False,),
+        fetchall=True,
+    ) or []
+    
+    # Combine both lists (self-registered first, then admin-added)
+    regs = self_regs + admin_students
+    
     return render_template("registrations/list.html", regs=regs or [])
 
 @app.route("/registrations/<int:reg_id>")

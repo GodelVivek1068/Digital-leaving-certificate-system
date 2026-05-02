@@ -30,9 +30,25 @@ CREATE TABLE IF NOT EXISTS students (
     gap_year_applicable BOOLEAN DEFAULT FALSE,
     gap_years INT DEFAULT 0,
     gap_certificate_path TEXT,
+    fees_paid BOOLEAN DEFAULT FALSE,
+    mess_paid BOOLEAN DEFAULT FALSE,
+    library_clear BOOLEAN DEFAULT FALSE,
+    faculty_approved BOOLEAN DEFAULT FALSE,
+    is_hosteller BOOLEAN DEFAULT FALSE,
+    hostel_clear BOOLEAN DEFAULT FALSE,
     is_deleted BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS users (
+    id SERIAL PRIMARY KEY,
+    username VARCHAR(100) UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    email VARCHAR(200),
+    role VARCHAR(100) NOT NULL,
+    department_name VARCHAR(200),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 -- Certificate counter sequence

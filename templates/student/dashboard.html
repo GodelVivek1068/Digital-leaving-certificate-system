@@ -10,6 +10,12 @@
             class="bi bi-box-arrow-right me-2"></i>Logout</a>
 </div>
 
+{% if not portal_approved %}
+<div class="alert alert-warning border-0 bg-warning bg-opacity-10 text-warning mb-4">
+    <i class="bi bi-hourglass-split me-2"></i>Your registration is submitted and waiting for admin approval. You can log in, but LC requests will be available after your portal is approved.
+</div>
+{% endif %}
+
 <!-- Status summary -->
 <div class="row g-4 mb-4">
     <div class="col-md-6 col-lg-4">
@@ -28,16 +34,57 @@
         </div>
     </div>
     <div class="col-md-6 col-lg-4">
-        <div class="card card-soft h-100 border-0 shadow-sm border-start border-4 border-warning">
+        <div class="card card-soft h-100 border-0 shadow-sm border-start border-4 border-info">
             <div class="card-body d-flex align-items-center">
-                <div class="bg-warning bg-opacity-10 text-warning rounded-3 p-3 me-3">
-                    <i class="bi bi-hourglass-split fs-3"></i>
+                <div class="bg-info bg-opacity-10 text-info rounded-3 p-3 me-3">
+                    <i class="bi bi-speedometer2 fs-3"></i>
                 </div>
                 <div>
-                    <h2 class="mb-0 fw-bold text-dark">{{ requests | selectattr('status','eq','pending') | list | length
-                        }}</h2>
-                    <div class="text-muted-custom small fw-medium text-uppercase tracking-wide mt-1">Pending Requests
+                    <h2 class="mb-0 fw-bold text-dark">{{ clearance_completed }}/{{ clearance_total }}</h2>
+                    <div class="text-muted-custom small fw-medium text-uppercase tracking-wide mt-1">Clearance Progress
                     </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-6 col-lg-4">
+        <div class="card card-soft h-100 border-0 shadow-sm border-start border-4 {% if eligible %}border-success{% else %}border-warning{% endif %}">
+            <div class="card-body d-flex align-items-center">
+                <div class="bg-{% if eligible %}success{% else %}warning{% endif %} bg-opacity-10 text-{% if eligible %}success{% else %}warning{% endif %} rounded-3 p-3 me-3">
+                    <i class="bi bi-check2-circle fs-3"></i>
+                </div>
+                <div>
+                    <h2 class="mb-0 fw-bold text-dark">{% if eligible %}Eligible{% else %}Pending{% endif %}</h2>
+                    <div class="text-muted-custom small fw-medium text-uppercase tracking-wide mt-1">Certificate Status</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row g-4 mb-4">
+    <div class="col-12">
+        <div class="card card-soft h-100">
+            <div class="card-body">
+                <div class="d-flex flex-column flex-md-row justify-content-between align-items-start align-items-md-center mb-3">
+                    <div>
+                        <h5 class="mb-1 fw-bold">Clearance Checklist</h5>
+                        <p class="text-muted-custom mb-0">Track every department status before your LC can be approved.</p>
+                    </div>
+                    <div class="text-muted-custom small mt-2 mt-md-0">Pending items: <strong>{{ missing_items | length }}</strong></div>
+                </div>
+                <div class="progress rounded-pill mb-3" style="height: 14px;">
+                    <div class="progress-bar bg-success" role="progressbar"
+                        style="width: {{ (clearance_completed / clearance_total * 100) if clearance_total else 0 }}%;"
+                        aria-valuenow="{{ clearance_completed }}" aria-valuemin="0" aria-valuemax="{{ clearance_total }}">
+                    </div>
+                </div>
+                <div class="d-flex flex-wrap gap-2">
+                    {% for label, value in clearance_status.items() %}
+                    <span class="badge {% if value %}bg-success text-white{% else %}bg-warning text-dark{% endif %} py-2 px-3">
+                        {{ label }}: {% if value %}Completed{% else %}Pending{% endif %}
+                    </span>
+                    {% endfor %}
                 </div>
             </div>
         </div>
@@ -45,6 +92,7 @@
 </div>
 
 <div class="row g-4">
+    {% if portal_approved %}
     <div class="col-lg-4 order-lg-2">
         <!-- Request LC Action Card -->
         {% set has_pending = requests | selectattr('status','eq','pending') | list | length > 0 %}
@@ -86,6 +134,8 @@
         </div>
     </div>
 
+    </div>
+
     <div class="col-lg-8 order-lg-1">
         <!-- Requests history -->
         <div class="card card-soft h-100">
@@ -115,6 +165,10 @@
                                     <span
                                         class="badge bg-warning bg-opacity-10 text-warning border border-warning border-opacity-25 px-2 py-1"><i
                                             class="bi bi-hourglass-split me-1"></i>Pending</span>
+                                    {% elif r.status == 'accepted' %}
+                                    <span
+                                        class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 px-2 py-1"><i
+                                            class="bi bi-check-circle-fill me-1"></i>Accepted</span>
                                     {% elif r.status == 'approved' %}
                                     <span
                                         class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 px-2 py-1"><i
@@ -139,6 +193,8 @@
                                     <a href="{{ url_for('student_download_cert', cert_id=r.certificate_id) }}"
                                         class="btn btn-sm btn-primary shadow-sm"><i
                                             class="bi bi-download me-1"></i>Download</a>
+                                    {% elif r.status == 'accepted' %}
+                                    <span class="text-success small fw-semibold">Waiting for admin approval</span>
                                     {% elif r.status == 'rejected' and r.admin_note %}
                                     <span class="text-muted-custom small fst-italic" title="{{ r.admin_note }}"><i
                                             class="bi bi-info-circle me-1"></i>{{ r.admin_note[:25] }}…</span>
@@ -162,8 +218,20 @@
             {% endif %}
         </div>
     </div>
+    {% else %}
+    <div class="col-12">
+        <div class="card card-soft border-0 shadow-sm">
+            <div class="card-body text-center py-5">
+                <i class="bi bi-shield-exclamation fw-light text-warning mb-3" style="font-size: 3rem;"></i>
+                <h5 class="fw-bold text-dark">Portal Pending Approval</h5>
+                <p class="text-muted-custom mb-0">Your account is not active yet. Once the admin approves your registration, your clearance dashboard and LC request tools will appear here.</p>
+            </div>
+        </div>
+    </div>
+    {% endif %}
 </div>
 
+{% if portal_approved %}
 <!-- Request modal -->
 <div class="modal fade" id="reqModal" tabindex="-1" aria-labelledby="reqModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
@@ -191,4 +259,5 @@
         </div>
     </div>
 </div>
+{% endif %}
 {% endblock %}
