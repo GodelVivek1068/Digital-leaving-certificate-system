@@ -1,73 +1,407 @@
 {% extends "base.html" %}
 {% block title %}Staff Dashboard{% endblock %}
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-4">
-    <div>
-        <h1 class="page-title">{{ staff.department_name or staff.role | capitalize }} Team</h1>
-        <p class="page-subtitle text-muted-custom">Update student clearance records for your department.</p>
-    </div>
-    <a href="{{ url_for('staff_logout') }}" class="btn btn-outline-secondary"><i class="bi bi-box-arrow-right me-2"></i>Logout</a>
-</div>
-
-<div class="card card-soft mb-4">
-    <div class="card-body">
-        <div class="row align-items-center">
-            <div class="col-md-8">
-                <h5 class="mb-1 fw-bold">Department Focus</h5>
-                <p class="text-muted-custom mb-0">You are signed in as <strong>{{ staff.username }}</strong>.</p>
-            </div>
-            <div class="col-md-4 text-md-end mt-3 mt-md-0">
-                <span class="badge bg-primary bg-opacity-10 text-primary py-2 px-3 text-uppercase">{{ staff.role }}</span>
+<div class="portal-shell">
+    <aside class="portal-sidebar">
+        <div class="brand-row">
+            <div class="avatar-dot"><i class="bi bi-person-badge-fill"></i></div>
+            <div>
+                <div class="staff-name">{{ staff.username }}</div>
+                <div class="staff-role">{{ (staff.role ~ ' team') | upper }}</div>
             </div>
         </div>
-    </div>
+
+        <nav class="menu-list">
+            <a class="menu-item active" href="{{ url_for('staff_dashboard') }}"><i class="bi bi-house-door me-2"></i>Dashboard</a>
+            <a class="menu-item" href="#approvals"><i class="bi bi-list-check me-2"></i>Pending Approvals <span class="menu-pill">{{ pending_count }}</span></a>
+            <a class="menu-item" href="#stats"><i class="bi bi-bar-chart-line me-2"></i>Department Stats</a>
+            <a class="menu-item" href="#"><i class="bi bi-gear me-2"></i>Settings</a>
+        </nav>
+
+        <a href="{{ url_for('staff_logout') }}" class="logout-btn">
+            <i class="bi bi-box-arrow-right me-2"></i>Logout
+        </a>
+    </aside>
+
+    <section class="portal-main">
+        <div class="portal-head" id="stats">
+            <h1>{{ (staff.department_name or staff.role) | upper }} PORTAL: Pending Clearances</h1>
+            <p>Approve pending student clearance for your department only.</p>
+        </div>
+
+        <div class="status-strip">
+            <span class="state-chip warning">Pending: {{ pending_count }}</span>
+            <span class="state-chip success">Cleared: {{ cleared_count }}</span>
+        </div>
+
+        <div class="approvals-card" id="approvals">
+            <div class="filter-row">
+                <input id="nameFilter" class="portal-input" type="text" placeholder="Search by name" value="{{ request.args.get('q','') }}">
+                <select id="courseFilter" class="portal-select">
+                    <option value="">Course</option>
+                </select>
+                <select id="deptFilter" class="portal-select">
+                    <option value="">Department</option>
+                </select>
+            </div>
+
+            {% if students %}
+            <div class="table-responsive">
+                <table class="table align-middle mb-0 portal-table">
+                    <thead>
+                        <tr>
+                            <th>Student Name</th>
+                            <th>ID</th>
+                            <th>Course</th>
+                            <th>Department</th>
+                            <th>Contact</th>
+                            <th class="text-end">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="studentRows">
+                        {% for student in students %}
+                        {% set current = student[field_name] %}
+                        <tr class="student-row" data-name="{{ (student.name or '') | lower }}" data-course="{{ student.course }}" data-department="{{ student.department }}">
+                            <td>
+                                <div class="student-cell">
+                                    <span class="name-badge">{{ (student.name or 'S')[:1] | upper }}</span>
+                                    <div>
+                                        <div class="fw-bold text-dark">{{ student.name }}</div>
+                                        <div class="small text-muted-custom">ID #{{ student.student_id }}</div>
+                                    </div>
+                                </div>
+                            </td>
+                            <td>ID #{{ student.student_id }}</td>
+                            <td>{{ student.course or '—' }}</td>
+                            <td>{{ student.department or '—' }}</td>
+                            <td>
+                                <div>{{ student.email or '—' }}</div>
+                                <div class="text-muted-custom">{{ student.phone or '—' }}</div>
+                            </td>
+                            <td class="text-end">
+                                {% if not current %}
+                                <form method="POST" action="{{ url_for('role_approve', role=staff.role, student_id=student.student_id) }}" class="d-inline">
+                                    <button type="submit" class="btn btn-sm btn-success px-3">Approve</button>
+                                </form>
+                                <button class="btn btn-sm btn-danger ms-2 px-3" type="button" disabled title="Reject action is not enabled">Reject</button>
+                                {% else %}
+                                <span class="text-success fw-semibold">Cleared</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <div class="record-count">Showing <span id="visibleCount">{{ total_shown }}</span> student record{{ 's' if total_shown != 1 }}</div>
+            {% else %}
+            <div class="text-center py-5">
+                <i class="bi bi-inbox text-muted-custom fs-1 mb-3"></i>
+                <h5 class="fw-bold text-dark">No pending students</h5>
+                <p class="text-muted-custom mb-0">There are no records waiting for {{ staff.role }} approval right now.</p>
+            </div>
+            {% endif %}
+        </div>
+    </section>
 </div>
 
-<div class="card card-soft">
-    <div class="card-header card-header-soft d-flex justify-content-between align-items-center">
-        <h5 class="mb-0 fw-bold">Student Clearance List</h5>
-        <span class="text-muted-custom small">Mark your department status as complete for each student.</span>
-    </div>
-    <div class="card-body p-0">
-        <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0">
-                <thead class="bg-light-soft">
-                    <tr>
-                        <th class="ps-4">Student</th>
-                        <th>Course</th>
-                        <th>Department</th>
-                        <th>Status</th>
-                        <th class="text-end pe-4">Action</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for student in students %}
-                    <tr>
-                        <td class="ps-4 fw-bold text-dark">{{ student.name }}</td>
-                        <td>{{ student.course }}</td>
-                        <td>{{ student.department }}</td>
-                        <td>
-                            {% set current = student[field_name] %}
-                            {% if current %}
-                            <span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 px-2 py-1">Cleared</span>
-                            {% else %}
-                            <span class="badge bg-warning bg-opacity-10 text-warning border border-warning border-opacity-25 px-2 py-1">Pending</span>
-                            {% endif %}
-                        </td>
-                        <td class="text-end pe-4">
-                            {% if not current %}
-                            <form method="POST" action="{{ url_for('role_approve', role=staff.role, student_id=student.student_id) }}" class="d-inline">
-                                <button type="submit" class="btn btn-sm btn-success shadow-sm">Mark Complete</button>
-                            </form>
-                            {% else %}
-                            <span class="text-muted-custom small">No action needed</span>
-                            {% endif %}
-                        </td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-    </div>
-</div>
+<style>
+    .portal-shell {
+        display: grid;
+        grid-template-columns: 280px 1fr;
+        width: calc(100vw - 0px);
+        height: calc(100vh - 80px);
+        border-radius: 0;
+        overflow: hidden;
+        background: #eef1f7;
+        border: none;
+        margin: 0;
+        padding: 0;
+        position: fixed;
+        top: 80px;
+        left: 0;
+        z-index: 999;
+    }
+
+    .portal-sidebar {
+        background: linear-gradient(180deg, #0f1a31 0%, #0d172c 100%);
+        color: #e9eef9;
+        padding: 24px 18px;
+        display: flex;
+        flex-direction: column;
+        border-right: 1px solid rgba(255, 255, 255, 0.08);
+        height: 100vh;
+        overflow-y: auto;
+    }
+
+    .brand-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding-bottom: 18px;
+        margin-bottom: 14px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    .avatar-dot {
+        width: 42px;
+        height: 42px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        background: rgba(255, 255, 255, 0.14);
+        font-size: 1.2rem;
+    }
+
+    .staff-name {
+        font-weight: 700;
+        line-height: 1;
+    }
+
+    .staff-role {
+        font-size: .74rem;
+        opacity: .8;
+        margin-top: 4px;
+        letter-spacing: .06em;
+    }
+
+    .menu-list {
+        display: grid;
+        gap: 8px;
+        margin-top: 8px;
+    }
+
+    .menu-item {
+        color: #cad7f4;
+        text-decoration: none;
+        padding: 10px 12px;
+        border-radius: 10px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        transition: all .2s ease;
+    }
+
+    .menu-item:hover,
+    .menu-item.active {
+        color: #fff;
+        background: rgba(124, 152, 232, 0.20);
+    }
+
+    .menu-pill {
+        font-size: .74rem;
+        background: #2f5cb6;
+        border-radius: 999px;
+        min-width: 20px;
+        height: 20px;
+        display: inline-grid;
+        place-items: center;
+        padding: 0 6px;
+    }
+
+    .logout-btn {
+        margin-top: auto;
+        color: #f2f5ff;
+        text-decoration: none;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        border-radius: 12px;
+        padding: 10px 12px;
+        text-align: center;
+    }
+
+    .logout-btn:hover {
+        color: #fff;
+        border-color: rgba(255, 255, 255, 0.42);
+        background: rgba(255, 255, 255, 0.08);
+    }
+
+    .portal-main {
+        padding: 28px 32px;
+        display: flex;
+        flex-direction: column;
+        overflow-y: auto;
+        height: 100vh;
+    }
+
+    .portal-head h1 {
+        margin: 0;
+        font-weight: 800;
+        font-size: 2rem;
+        color: #1d2a43;
+    }
+
+    .portal-head p {
+        margin: 4px 0 0;
+        color: #58647b;
+    }
+
+    .status-strip {
+        margin: 14px 0;
+        display: flex;
+        gap: 10px;
+    }
+
+    .state-chip {
+        border-radius: 999px;
+        padding: 8px 12px;
+        font-size: .86rem;
+        font-weight: 700;
+    }
+
+    .state-chip.warning {
+        background: #fff2d9;
+        color: #9a6800;
+    }
+
+    .state-chip.success {
+        background: #dff6ea;
+        color: #0e6a3f;
+    }
+
+    .approvals-card {
+        background: #fff;
+        border: 1px solid #dfe6f4;
+        border-radius: 12px;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        min-height: 0;
+    }
+
+    .filter-row {
+        padding: 14px 16px;
+        display: grid;
+        grid-template-columns: 2fr 160px 180px;
+        gap: 12px;
+        border-bottom: 1px solid #e6ebf6;
+        background: #f9fbff;
+        flex-shrink: 0;
+    }
+
+    .portal-input,
+    .portal-select {
+        border: 1px solid #cfd9eb;
+        border-radius: 8px;
+        padding: 10px 12px;
+        font-size: .92rem;
+        background: #fff;
+    }
+
+    .portal-table thead th {
+        color: #43516d;
+        background: #f3f6fc;
+        border-bottom: 1px solid #dee5f3;
+        font-size: .88rem;
+        text-transform: uppercase;
+        letter-spacing: .04em;
+    }
+
+    .table-responsive {
+        flex: 1;
+        overflow-y: auto;
+        min-height: 0;
+    }
+
+    .portal-table td,
+    .portal-table th {
+        padding: 12px 14px;
+        vertical-align: middle;
+    }
+
+    .student-cell {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+    }
+
+    .name-badge {
+        width: 30px;
+        height: 30px;
+        border-radius: 50%;
+        display: inline-grid;
+        place-items: center;
+        font-size: .84rem;
+        font-weight: 700;
+        color: #8a5a00;
+        background: #ffe7bf;
+        flex: 0 0 auto;
+    }
+
+    .record-count {
+        padding: 12px 14px;
+        border-top: 1px solid #e8edf8;
+        color: #5f6d86;
+        font-size: .92rem;
+        background: #fbfcff;
+    }
+
+    @media (max-width: 992px) {
+        .portal-shell {
+            grid-template-columns: 1fr;
+        }
+
+        .portal-sidebar {
+            border-right: 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .filter-row {
+            grid-template-columns: 1fr;
+        }
+    }
+</style>
+
+<script>
+    (function () {
+        const rows = Array.from(document.querySelectorAll('.student-row'));
+        const nameFilter = document.getElementById('nameFilter');
+        const courseFilter = document.getElementById('courseFilter');
+        const deptFilter = document.getElementById('deptFilter');
+        const visibleCount = document.getElementById('visibleCount');
+
+        if (!rows.length || !nameFilter || !courseFilter || !deptFilter) {
+            return;
+        }
+
+        const addOptions = (select, values) => {
+            values.forEach(v => {
+                const opt = document.createElement('option');
+                opt.value = v;
+                opt.textContent = v;
+                select.appendChild(opt);
+            });
+        };
+
+        const unique = (arr) => Array.from(new Set(arr.filter(Boolean))).sort();
+        addOptions(courseFilter, unique(rows.map(r => r.dataset.course)));
+        addOptions(deptFilter, unique(rows.map(r => r.dataset.department)));
+
+        const applyFilter = () => {
+            const nameNeedle = nameFilter.value.trim().toLowerCase();
+            const courseNeedle = courseFilter.value;
+            const deptNeedle = deptFilter.value;
+            let count = 0;
+
+            rows.forEach(row => {
+                const okName = !nameNeedle || (row.dataset.name || '').includes(nameNeedle);
+                const okCourse = !courseNeedle || row.dataset.course === courseNeedle;
+                const okDept = !deptNeedle || row.dataset.department === deptNeedle;
+                const show = okName && okCourse && okDept;
+                row.style.display = show ? '' : 'none';
+                if (show) {
+                    count += 1;
+                }
+            });
+
+            if (visibleCount) {
+                visibleCount.textContent = String(count);
+            }
+        };
+
+        nameFilter.addEventListener('input', applyFilter);
+        courseFilter.addEventListener('change', applyFilter);
+        deptFilter.addEventListener('change', applyFilter);
+    })();
+</script>
 {% endblock %}

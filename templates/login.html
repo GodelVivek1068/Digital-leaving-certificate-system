@@ -22,12 +22,12 @@
             <div class="mb-3">
                 <label for="role" class="form-label fw-semibold text-muted-custom">Role</label>
                 <select id="role" name="role" class="form-select form-select-lg" required>
-                    <option value="accounts">Accounts</option>
-                    <option value="mess">Mess</option>
-                    <option value="library">Library</option>
-                    <option value="faculty">Faculty</option>
-                    <option value="hostel">Hostel</option>
-                    <option value="admin">Admin</option>
+                    <option value="accounts" {% if request.form.get('role') == 'accounts' %}selected{% endif %}>Accounts</option>
+                        <option value="mess" {% if request.form.get('role') == 'mess' %}selected{% endif %}>Mess</option>
+                        <option value="library" {% if request.form.get('role') == 'library' %}selected{% endif %}>Library</option>
+                        <option value="faculty" {% if request.form.get('role') == 'faculty' %}selected{% endif %}>Faculty</option>
+                        <option value="hostel" {% if request.form.get('role') == 'hostel' %}selected{% endif %}>Hostel</option>
+                        <option value="admin" {% if request.form.get('role') == 'admin' %}selected{% endif %}>Admin</option>
                 </select>
             </div>
             <div class="mb-4">

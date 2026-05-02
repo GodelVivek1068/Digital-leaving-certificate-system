@@ -5,7 +5,7 @@
     <div>
         <h1 class="page-title">Student Registrations</h1>
         <p class="page-subtitle text-muted-custom">
-            Self-submitted portal registration requests
+            Portal registration requests and admin-added students
             {% set pending = regs | selectattr('status','eq','pending') | list | length %}
             {% if pending > 0 %}
             <span class="badge bg-warning text-dark ms-2">{{ pending }} pending</span>
@@ -24,7 +24,7 @@
                         <th class="ps-4">ID</th>
                         <th>Name & Details</th>
                         <th>Course / Dept</th>
-                        <th>Account Credentials</th>
+                        <th>Account / Status</th>
                         <th>Submitted</th>
                         <th>Status</th>
                         <th class="text-end pe-4">Actions</th>
@@ -43,13 +43,19 @@
                             <div class="small text-muted-custom mt-1">{{ r.department }}</div>
                         </td>
                         <td>
+                            {% if r.source == 'admin_added' %}
+                            <div class="small text-success fw-semibold">Added by Admin</div>
+                            <div class="small text-muted-custom mt-1"><i class="bi bi-envelope me-1"></i>{{ r.email or '—' }}</div>
+                            {% else %}
                             <div><code class="text-dark bg-light px-2 py-1 rounded">{{ r.username }}</code></div>
-                            <div class="small text-muted-custom mt-1"><i class="bi bi-envelope me-1"></i>{{ r.email or
-                                '—' }}</div>
+                            <div class="small text-muted-custom mt-1"><i class="bi bi-envelope me-1"></i>{{ r.email or '—' }}</div>
+                            {% endif %}
                         </td>
                         <td class="text-muted-custom">{{ r.created_at[:10] if r.created_at else '—' }}</td>
                         <td>
-                            {% if r.status == 'pending' %}
+                            {% if r.source == 'admin_added' %}
+                            <span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25 px-2 py-1"><i class="bi bi-check-circle-fill me-1"></i>Complete</span>
+                            {% elif r.status == 'pending' %}
                             <span
                                 class="badge bg-warning bg-opacity-10 text-warning border border-warning border-opacity-25 px-2 py-1"><i
                                     class="bi bi-hourglass-split me-1"></i>Pending</span>
@@ -64,7 +70,13 @@
                             {% endif %}
                         </td>
                         <td class="text-end pe-4">
-                            {% if r.status == 'pending' %}
+                            {% if r.source == 'admin_added' %}
+                            <div class="d-flex justify-content-end gap-2">
+                                <a href="{{ url_for('students_view', student_id=r.reg_id) }}"
+                                    class="btn btn-sm btn-outline-info shadow-sm" title="View Student Details"><i
+                                        class="bi bi-eye"></i> View</a>
+                            </div>
+                            {% elif r.status == 'pending' %}
                             <div class="d-flex justify-content-end gap-2">
                                 <a href="{{ url_for('registrations_view', reg_id=r.reg_id) }}"
                                     class="btn btn-sm btn-info shadow-sm text-white" title="View Details"><i

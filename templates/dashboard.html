@@ -86,6 +86,7 @@
                         </div>
                     </div>
                     <canvas id="departmentChart" height="120"></canvas>
+                    <script id="dep-data" type="application/json">{{ dep_pending | tojson }}</script>
                 </div>
                 <div class="row g-3">
                     <div class="col-sm-6 col-xl-3">
@@ -222,12 +223,13 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script>
     const departmentLabels = ['Accounts', 'Mess', 'Library', 'Faculty', 'Hostel'];
+    const _dep = JSON.parse(document.getElementById('dep-data')?.textContent || '{}');
     const departmentData = [
-        {{ dep_pending['Accounts'] }},
-        {{ dep_pending['Mess'] }},
-        {{ dep_pending['Library'] }},
-        {{ dep_pending['Faculty'] }},
-        {{ dep_pending['Hostel'] }}
+        _dep['Accounts'] || 0,
+        _dep['Mess'] || 0,
+        _dep['Library'] || 0,
+        _dep['Faculty'] || 0,
+        _dep['Hostel'] || 0,
     ];
 
     const ctx = document.getElementById('departmentChart');

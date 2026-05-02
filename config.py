@@ -18,6 +18,10 @@ APP_BASE_URL = os.getenv("APP_BASE_URL", "http://127.0.0.1:5000")
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 SQLITE_PATH = os.path.join(BASE_DIR, "lc.db")
 
+# MongoDB
+MONGO_URI = os.getenv("MONGO_URI", "")
+MONGO_DB_NAME = os.getenv("MONGO_DB_NAME", "dlcs")
+
 # Email config
 MAIL_ENABLED        = os.getenv("MAIL_ENABLED", "false").lower() == "true"
 MAIL_SERVER         = os.getenv("MAIL_SERVER", "smtp.gmail.com")

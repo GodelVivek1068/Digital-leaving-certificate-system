@@ -76,6 +76,16 @@ The **Digital Leaving Certificate System** streamlines the process of issuing le
    COLLEGE_NAME=JJMCOE, Jaysingpur
    ```
 
+### MongoDB Setup
+
+To use MongoDB as the primary datastore, add these variables to `.env`:
+```bash
+MONGO_URI=mongodb://localhost:27017
+MONGO_DB_NAME=dlcs
+```
+
+If `MONGO_URI` is not set, the app uses a local in-memory Mongo-compatible fallback for development and validation.
+
 5. **Run the application**
    ```bash
    python app.py
