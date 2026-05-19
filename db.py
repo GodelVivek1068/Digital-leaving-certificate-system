@@ -633,6 +633,20 @@ def query(sql, params=(), fetchone=False, fetchall=False, commit=False, one=Fals
         result = {"request_id": doc["request_id"]} if doc else None
     elif sql_lower == "select * from lc_requests where student_id = %s and status = %s":
         result = _find_many("lc_requests", {"student_id": params[0], "status": params[1]})
+    elif sql_lower.startswith("select r.*, c.certificate_number from lc_requests r left join certificates c on r.certificate_id = c.certificate_id where r.student_id = %s order by r.created_at desc"):
+        docs = _find_many("lc_requests", {"student_id": params[0]}, sort=[("created_at", -1)])
+        joined = []
+        for req in docs:
+            row = dict(req)
+            cert_num = None
+            cert_id = req.get("certificate_id")
+            if cert_id is not None:
+                cert = _collection("certificates").find_one({"certificate_id": cert_id})
+                if cert:
+                    cert_num = cert.get("certificate_number")
+            row["certificate_number"] = cert_num
+            joined.append(row)
+        result = joined
     elif sql_lower == "select * from lc_requests where student_id = %s":
         result = _find_many("lc_requests", {"student_id": params[0]})
     elif sql_lower == "select count(*) as cnt from lc_requests":

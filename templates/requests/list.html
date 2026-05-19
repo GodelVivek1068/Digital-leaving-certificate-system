@@ -74,20 +74,21 @@
                         <td class="text-end pe-4">
                             {% if r.status in ['pending', 'accepted'] %}
                             <div class="d-flex justify-content-end gap-2 align-items-center">
+                                {% if r.can_admin_generate %}
                                 <form method="POST" action="{{ url_for('requests_approve', request_id=r.request_id) }}"
                                     class="m-0">
                                     <button type="submit" class="btn btn-sm btn-success shadow-sm"
-                                        title="Approve & Generate"
-                                        {% if not r.can_admin_approve %}disabled{% endif %}><i class="bi bi-check-lg"></i> Approve</button>
+                                        title="Generate Leaving Certificate"><i class="bi bi-file-earmark-check me-1"></i>Generate LC</button>
                                 </form>
+                                {% endif %}
                                 <button class="btn btn-sm btn-outline-danger shadow-sm" title="Reject"
                                     onclick="showReject('{{ r.request_id }}')"><i class="bi bi-x-lg"></i>
                                     Reject</button>
                             </div>
-                            {% if r.status == 'pending' and not r.can_admin_approve %}
-                            <div class="small text-danger mt-2">Cannot approve until all clearance items are complete.</div>
-                            {% elif r.status == 'accepted' %}
-                            <div class="small text-success mt-2">All department clearances are complete.</div>
+                            {% if r.status == 'pending' and not r.clearance_complete %}
+                            <div class="small text-danger mt-2">Waiting for all department approvals before certificate generation.</div>
+                            {% elif r.can_admin_generate %}
+                            <div class="small text-success mt-2">All department clearances are complete. You can generate the certificate.</div>
                             {% else %}
                             <div class="small text-muted-custom mt-2">Ready for admin review.</div>
                             {% endif %}

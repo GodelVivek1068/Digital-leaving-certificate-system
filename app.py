@@ -202,7 +202,7 @@ def staff_login():
     if "staff_id" in session:
         return redirect(url_for("staff_dashboard"))
     if request.method == "POST":
-        username = request.form.get("username", "").strip()
+        username = request.form.get("username", "").strip().lower()
         password = request.form.get("password", "")
         user = database.query(
             "SELECT * FROM users WHERE username = %s AND role IN ('accounts','mess','library','faculty','hostel')",
@@ -434,7 +434,7 @@ def login():
     if session.get("role") == "admin":
         return redirect(url_for("dashboard"))
     if request.method == "POST":
-        username = request.form.get("username", "").strip()
+        username = request.form.get("username", "").strip().lower()
         password = request.form.get("password", "")
         role = request.form.get("role", "").strip()
         user = database.query(
@@ -996,7 +996,8 @@ def requests_list():
                 )
                 req["status"] = "accepted"
                 req["missing_issues"] = []
-            req["can_admin_approve"] = req["status"] in ("pending", "accepted") and not req["missing_issues"]
+            req["clearance_complete"] = req["status"] in ("accepted", "approved") and not req["missing_issues"]
+            req["can_admin_generate"] = req["status"] == "accepted" and req["clearance_complete"]
     return render_template("requests/list.html", reqs=reqs or [])
 
 
@@ -1017,10 +1018,10 @@ def requests_approve(request_id):
         flash("Student record not found.", "danger")
         return redirect(url_for("requests_list"))
 
-    if not is_eligible(student):
-        missing = get_pending_clearance_reasons(student)
+    missing = get_pending_clearance_reasons(student)
+    if missing:
         note = "Pending clearance: " + ", ".join(missing)
-        flash(f"Request cannot be approved — {note}", "warning")
+        flash(f"Certificate cannot be generated — {note}", "warning")
         if student.get("email"):
             send_email(
                 to=student["email"],
@@ -1039,6 +1040,13 @@ def requests_approve(request_id):
             note=note,
         )
         return redirect(url_for("requests_list"))
+
+    if req["status"] == "pending":
+        database.query(
+            "UPDATE lc_requests SET status = %s, admin_note = %s WHERE request_id = %s",
+            ("accepted", None, request_id),
+            commit=True,
+        )
 
     cert_id, cert_number = _do_generate(
         req["student_id"], session.get("admin_username", "admin"), request_id=request_id
@@ -1242,7 +1250,7 @@ def student_logout():
 
 @app.route("/student/register", methods=["GET", "POST"])
 def student_register():
-    if "student_user_id" in session:
+    if "student_user_id" in session or "student_registration_id" in session:
         return redirect(url_for("student_dashboard"))
     if request.method == "POST":
         f = request.form
@@ -1294,7 +1302,7 @@ def student_register():
                 gap_cert_path = f"uploads/{unique_filename}"
 
         try:
-            database.query(
+            reg = database.query(
                 """INSERT INTO student_registrations
                    (name, father_name, mother_name, dob, gender, address,
                     course, department, admission_year, admission_type, passing_year, leaving_year,
@@ -1322,9 +1330,13 @@ def student_register():
                     generate_password_hash(password),
                 ),
                 commit=True,
+                fetchone=True,
             )
-            flash("Registration submitted! The college admin will review and activate your account. Please check back later.", "success")
-            return redirect(url_for("student_login"))
+            session["student_registration_id"] = reg["reg_id"] if reg else None
+            session["student_username"] = username
+            session["role"] = "student"
+            flash("Registration submitted successfully. Your student dashboard is now available while your account waits for admin approval.", "success")
+            return redirect(url_for("student_dashboard"))
         except Exception as e:
             flash(f"Registration failed: {e}", "danger")
 
@@ -1405,7 +1417,14 @@ def registrations_approve(reg_id):
             (student_id, reg["username"], reg["password_hash"], reg.get("email")),
             commit=True,
         )
-        # 4. Mark registration approved
+        # 4. Create an initial LC request so clearance appears across role dashboards
+        # immediately after registration approval.
+        database.query(
+            "INSERT INTO lc_requests (student_id, status, reason) VALUES (%s, %s, %s)",
+            (student_id, "pending", "Auto-created after registration approval"),
+            commit=True,
+        )
+        # 5. Mark registration approved
         database.query(
             "UPDATE student_registrations SET status='approved' WHERE reg_id=%s",
             (reg_id,), commit=True,
